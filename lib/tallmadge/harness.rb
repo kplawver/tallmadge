@@ -22,6 +22,14 @@ module Tallmadge
   #   uppercaseAgentsMd  harness reads ~/.agents/AGENTS.md by exact name,
   #                      which the composed lowercase agents.md only
   #                      satisfies on a case-insensitive filesystem
+  #
+  # Integration kinds (where a plugin's harness-specific variant goes):
+  #   plugin             directory that gets one symlink per plugin; the
+  #                      harness loads the linked tree itself, including its
+  #                      skills and agents
+  #   files              directory that gets one symlink per declared file
+  #   hooks              hooks merged into a file composed for this harness,
+  #                      linked at the bridge's "hooks" path
   module Harness
     ADAPTERS = {
       "omp" => {
@@ -32,6 +40,7 @@ module Tallmadge
           "uppercaseAgentsMd" => true,
           "agents" => { "dir" => ".omp/agent/agents", "layout" => "flat" }
         },
+        "integration" => { "kind" => "files", "dir" => ".omp/agent/extensions" },
         "notes" => ["tasks, memories, and mcp.json are not read by omp"]
       },
       "pi" => {
@@ -104,6 +113,8 @@ module Tallmadge
           "skills" => ".claude/skills",
           "agents" => { "dir" => ".claude/agents", "layout" => "flat" }
         },
+        "integration" => { "kind" => "plugin", "dir" => ".claude/skills",
+                           "manifest" => ".claude-plugin/plugin.json" },
         "notes" => ["user MCP servers share ~/.claude.json with app state — not bridged"]
       },
       "codex" => {
@@ -112,6 +123,7 @@ module Tallmadge
         "env" => { "var" => "CODEX_HOME", "prefix" => ".codex" },
         "native" => %w[skills],
         "bridge" => { "instructions" => ".codex/AGENTS.md", "hooks" => ".codex/hooks.json" },
+        "integration" => { "kind" => "hooks" },
         "notes" => [
           "subagents and MCP servers are TOML (~/.codex) — not bridged",
           "Codex asks you to review and trust bridged hooks (/hooks) before they run"
@@ -126,6 +138,7 @@ module Tallmadge
           "instructions" => ".config/opencode/AGENTS.md",
           "agents" => { "dir" => ".config/opencode/agent", "layout" => "flat" }
         },
+        "integration" => { "kind" => "files", "dir" => ".config/opencode/plugins" },
         "notes" => ["MCP servers live under the mcp key of opencode.json — not bridged"]
       },
       "zed" => {
@@ -172,7 +185,8 @@ module Tallmadge
           "instructions" => ".copilot/copilot-instructions.md",
           "agents" => { "dir" => ".copilot/agents", "layout" => "flat", "suffix" => ".agent.md" },
           "mcp" => ".copilot/mcp-config.json"
-        }
+        },
+        "integration" => { "kind" => "files", "dir" => ".copilot/hooks" }
       }
     }.freeze
 
@@ -235,9 +249,11 @@ module Tallmadge
 
     # ---- expected gap links ---------------------------------------------------
 
-    def active_components(state, section)
+    def active_components(state, section, except: [])
       names = []
-      state.profile_plugins.each_value do |entry|
+      state.profile_plugins.each do |id, entry|
+        next if except.include?(id)
+
         (entry.dig("components", section) || {}).each do |name, info|
           names << name if info["active"]
         end
@@ -247,6 +263,54 @@ module Tallmadge
 
     def active_agents(state)
       active_components(state, "agents")
+    end
+
+    # {plugin_id => [paths]} of the active plugins that ship a variant for
+    # this harness.
+    def integrated_plugins(state, harness_id)
+      state.profile_plugins.each_with_object({}) do |(id, entry), found|
+        next unless entry.dig("components", "integrations", harness_id, "active")
+
+        paths = Store.integrations(id)[harness_id]
+        found[id] = paths if paths
+      end
+    end
+
+    # The plugin prefix keeps two plugins' hooks.json from colliding.
+    def integration_link_name(plugin_id, path)
+      short = plugin_id.split("@").first
+      base = File.basename(path)
+      base.start_with?(short) ? base : "#{short}-#{base}"
+    end
+
+    def integration_links(state, harness_id)
+      spec = adapter(harness_id)["integration"]
+      return {} if spec.nil? || spec["kind"] == "hooks"
+
+      dir = harness_path(harness_id, spec["dir"])
+      integrated_plugins(state, harness_id).each_with_object({}) do |(id, paths), links|
+        if spec["kind"] == "plugin"
+          links[File.join(dir, id.split("@").first)] = paths.first
+        else
+          paths.each { |path| links[File.join(dir, integration_link_name(id, path))] = path }
+        end
+      end
+    end
+
+    # Plugins the harness loads whole; bridging their skills and agents too
+    # would list each one twice.
+    def self_loaded_plugins(state, harness_id)
+      return [] unless adapter(harness_id).dig("integration", "kind") == "plugin"
+
+      integrated_plugins(state, harness_id).keys
+    end
+
+    # The harness's own composition when there is one, else the shared file.
+    def hooks_source(state, harness_id)
+      own = Paths.harness_hooks_file(harness_id)
+      return own if File.exist?(own)
+
+      hooks_json_path if state.composed["hooksJson"] && File.exist?(hooks_json_path)
     end
 
     def agents_md_path
@@ -277,6 +341,7 @@ module Tallmadge
       bridge = adapter(harness_id)["bridge"] || {}
       links = {}
       agents_md = agents_md_path
+      self_loaded = self_loaded_plugins(state, harness_id)
 
       if File.exist?(agents_md)
         rel = bridge["instructions"]
@@ -290,13 +355,13 @@ module Tallmadge
         links[harness_path(harness_id, rel)] = mcp_json_path
       end
 
-      if (rel = bridge["hooks"]) && state.composed["hooksJson"] && File.exist?(hooks_json_path)
-        links[harness_path(harness_id, rel)] = hooks_json_path
+      if (rel = bridge["hooks"]) && (source = hooks_source(state, harness_id))
+        links[harness_path(harness_id, rel)] = source
       end
 
       if (rel = bridge["skills"])
         dir = harness_path(harness_id, rel)
-        active_components(state, "skills").each do |name|
+        active_components(state, "skills", except: self_loaded).each do |name|
           links[File.join(dir, name)] = File.join(Paths.agents_section("skills"), name)
         end
       end
@@ -305,7 +370,7 @@ module Tallmadge
         dir = harness_path(harness_id, spec["dir"])
         flat = spec["layout"] == "flat"
         suffix = spec["suffix"] || ".md"
-        active_agents(state).each do |name|
+        active_components(state, "agents", except: self_loaded).each do |name|
           source = File.join(Paths.agents_section("agents"), name)
           if flat
             links[File.join(dir, "#{name}#{suffix}")] = File.join(source, "agent.md")
@@ -315,7 +380,7 @@ module Tallmadge
         end
       end
 
-      links
+      links.merge!(integration_links(state, harness_id))
     end
 
     # ---- link / unlink / maintain ------------------------------------------------
@@ -409,10 +474,12 @@ module Tallmadge
       expected = expected_links(state, harness_id)
       keep = shared_targets(state, harness_id)
 
-      (recorded.keys - expected.keys).each do |target|
-        next if keep.include?(target)
+      recorded.each do |target, source|
+        next if expected[target] == source
+        next if keep.include?(target) && !expected.key?(target)
 
-        remove_recorded(target, recorded[target], report)
+        # Also covers a target whose source moved; it is relinked below.
+        remove_recorded(target, source, report)
       end
 
       expected.each do |target, source|
@@ -647,6 +714,7 @@ module Tallmadge
       slots << "agents" if bridge["agents"]
       slots << "mcp.json" if bridge["mcp"]
       slots << "hooks.json" if bridge["hooks"]
+      slots << "plugin integrations" if adapter(harness_id)["integration"]
       slots
     end
   end

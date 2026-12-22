@@ -118,6 +118,36 @@ class StoreTest < Minitest::Test
     assert_equal %w[PostToolUse SessionStart], events.sort
   end
 
+  def test_scan_integrations_replaces_generic_hooks_and_drops_invalid_entries
+    dir = home("fixture", "vp")
+    hooks = JSON.generate("hooks" => { "Stop" => [{ "hooks" => [{ "type" => "command", "command" => "x" }] }] })
+    write File.join(dir, ".claude-plugin", "plugin.json"), '{"name":"vp"}'
+    write File.join(dir, "hooks", "hooks.json"), hooks
+    write File.join(dir, "codex", "hooks.json"), hooks
+    write File.join(dir, "vp.ts"), ""
+    write home("fixture", "outside.ts"), ""
+    manifest = File.join(dir, ".tallmadge-plugin", "plugin.json")
+    write manifest, JSON.generate("integrations" => {
+      "claude" => ".", "codex" => "./codex/hooks.json", "copilot" => "./codex/hooks.json",
+      "omp" => ["./vp.ts"], "opencode" => "./vp.ts"
+    })
+
+    components = Tallmadge::Store.scan_components(dir)
+    assert_equal %w[claude codex copilot omp opencode], components["integrations"].keys.sort
+    assert_empty components["hooks"]
+
+    write manifest, JSON.generate("integrations" => {
+      "omp" => ["./vp.ts", "../outside.ts"], "opencode" => "./missing.ts", "copilot" => "~nobody/x.json",
+      "claude" => "./codex", "codex" => [], "zed" => "./vp.ts", "nope" => "./vp.ts"
+    })
+    out, err = capture_io { components = Tallmadge::Store.scan_components(dir) }
+    assert_empty components["integrations"]
+    assert_empty components["hooks"]
+    %w[omp opencode copilot claude codex zed nope].each do |id|
+      assert_match(/ignoring #{id} integration/, out + err)
+    end
+  end
+
   def test_scan_hooks_from_bare_inline_manifest_map_and_single_path
     inline = home("fixture", "inline")
     write File.join(inline, ".claude-plugin", "plugin.json"), JSON.generate(

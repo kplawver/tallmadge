@@ -111,6 +111,7 @@ module Tallmadge
     option :force, type: :boolean, desc: "Back up and replace conflicting targets"
     option :mcp, desc: "Activate only this MCP server"
     option :hook, desc: "Activate only this hook (id as shown by `clpr list`)"
+    option :integration, desc: "Activate only this harness integration (harness id, e.g. omp)"
     def activate(*ids)
       require_ids!(ids)
       state = State.load
@@ -126,6 +127,7 @@ module Tallmadge
     option :memory, desc: "Deactivate only this memory file"
     option :mcp, desc: "Deactivate only this MCP server"
     option :hook, desc: "Deactivate only this hook (id as shown by `clpr list`)"
+    option :integration, desc: "Deactivate only this harness integration (harness id, e.g. omp)"
     def deactivate(*ids)
       require_ids!(ids)
       activator = Activator.new(State.load)
@@ -258,6 +260,7 @@ module Tallmadge
         pairs << ["skills", options[:skill]] if options[:skill]
         pairs << ["mcpServers", options[:mcp]] if options[:mcp]
         pairs << ["hooks", options[:hook]] if options[:hook]
+        pairs << ["integrations", options[:integration]] if options[:integration]
         pairs << ["agents", options[:agent]] if options[:agent]
         pairs << ["tasks", options[:task]] if options[:task]
         pairs << ["memories", options[:memory]] if options[:memory]
