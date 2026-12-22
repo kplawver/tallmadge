@@ -19,6 +19,8 @@ module Tallmadge
     def profiles_dir = File.join(tallmadge_home, "profiles")
     def profile_dir(name) = File.join(profiles_dir, name)
     def backup_config_file = File.join(tallmadge_home, "backup.json")
+    def composed_dir = File.join(tallmadge_home, "composed")
+    def harness_hooks_file(id) = File.join(composed_dir, "#{id}-hooks.json")
     def agents_home = File.join(Dir.home, ".agents")
 
     def agents_section(name) = File.join(agents_home, name)

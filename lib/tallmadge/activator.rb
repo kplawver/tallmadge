@@ -8,8 +8,8 @@ module Tallmadge
   class Activator
     AGENTS_MD_MARKER = Composer::AGENTS_MD_MARKER
     LINK_SECTIONS = %w[skills agents tasks memories].freeze
-    # Components merged into composed files instead of symlinked.
-    COMPOSED_SECTIONS = %w[agentsMd mcpServers hooks].freeze
+    # Components composed or delivered by Harness, not symlinked into ~/.agents.
+    COMPOSED_SECTIONS = %w[agentsMd mcpServers hooks integrations].freeze
 
     attr_reader :state, :composer
 
@@ -43,6 +43,7 @@ module Tallmadge
       compose_agents_md!
       compose_mcp_json!
       compose_hooks_json!
+      compose_harness_hooks!
       @state.save
       maintain_harnesses
       Reporter.ok "activated #{Reporter.name(id)}" +
@@ -73,6 +74,7 @@ module Tallmadge
       compose_agents_md!
       compose_mcp_json!
       compose_hooks_json!
+      compose_harness_hooks!
       @state.save
       maintain_harnesses
       Reporter.ok "deactivated #{Reporter.name(id)}"
@@ -107,6 +109,7 @@ module Tallmadge
       compose_agents_md!
       compose_mcp_json!
       compose_hooks_json!
+      compose_harness_hooks!
       @state.save
       maintain_harnesses
     end
@@ -302,6 +305,10 @@ module Tallmadge
 
     def compose_hooks_json!
       @composer.compose_hooks_json!
+    end
+
+    def compose_harness_hooks!
+      @composer.compose_harness_hooks!
     end
 
     def remove_composed_files!

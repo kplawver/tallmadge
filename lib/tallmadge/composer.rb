@@ -120,10 +120,32 @@ module Tallmadge
         return
       end
 
-      write_atomic(target, JSON.pretty_generate({ "hooks" => events }) + "\n")
+      write_hooks_file(target, events)
       @state.composed["hooksJson"] = true
-      count = events.values.sum { |groups| groups.sum { |g| g["hooks"].size } }
-      Reporter.ok "composed #{target} (#{count} hook#{count == 1 ? '' : 's'})"
+    end
+
+    # A harness that reads hooks from one file gets its own composition while
+    # any plugin integrates with it: those plugins' harness-specific hooks
+    # plus the generic hooks of every other plugin.
+    def compose_harness_hooks!
+      Harness::ADAPTERS.each do |harness_id, adapter|
+        next unless adapter.dig("integration", "kind") == "hooks"
+
+        target = Paths.harness_hooks_file(harness_id)
+        integrated = Harness.integrated_plugins(@state, harness_id)
+        if integrated.empty?
+          FileUtils.rm_f(target)
+          next
+        end
+
+        events = active_hook_events
+        integrated.each_key do |id|
+          Store.integration_hooks(id, harness_id).each_value do |hook|
+            add_hook(events, hook, Paths.plugin_dir(id))
+          end
+        end
+        write_hooks_file(target, events)
+      end
     end
 
     def remove_composed_files!
@@ -143,6 +165,8 @@ module Tallmadge
       hooks_target = File.join(Paths.agents_home, "hooks.json")
       File.delete(hooks_target) if @state.composed["hooksJson"] && File.exist?(hooks_target)
       @state.composed["hooksJson"] = false
+
+      FileUtils.rm_rf(Paths.composed_dir)
     end
 
     def agents_md_managed?(target)
@@ -178,15 +202,25 @@ module Tallmadge
         plugin_hooks = Store.hooks(id)
         active.each_key do |hook_id|
           hook = plugin_hooks[hook_id] or next
-          group = events[hook["event"]].find { |g| g["matcher"] == hook["matcher"] }
-          unless group
-            group = { "matcher" => hook["matcher"], "hooks" => [] }.compact
-            events[hook["event"]] << group
-          end
-          group["hooks"] << resolve_plugin_root(hook["handler"], Paths.plugin_dir(id))
+          add_hook(events, hook, Paths.plugin_dir(id))
         end
       end
       events
+    end
+
+    def add_hook(events, hook, plugin_dir)
+      group = events[hook["event"]].find { |g| g["matcher"] == hook["matcher"] }
+      unless group
+        group = { "matcher" => hook["matcher"], "hooks" => [] }.compact
+        events[hook["event"]] << group
+      end
+      group["hooks"] << resolve_plugin_root(hook["handler"], plugin_dir)
+    end
+
+    def write_hooks_file(target, events)
+      write_atomic(target, JSON.pretty_generate({ "hooks" => events }) + "\n")
+      count = events.values.sum { |groups| groups.sum { |g| g["hooks"].size } }
+      Reporter.ok "composed #{target} (#{count} hook#{count == 1 ? '' : 's'})"
     end
 
     def resolve_plugin_root(value, plugin_dir)

@@ -4,6 +4,7 @@ module Tallmadge
   # Plugin-id derivation, component scanning, and store-copy helpers.
   module Store
     INACTIVE = { "active" => false }.freeze
+    INTEGRATIONS_MANIFEST = File.join(".tallmadge-plugin", "plugin.json")
 
     module_function
 
@@ -66,7 +67,7 @@ module Tallmadge
     def scan_components(dir)
       components = {
         "skills" => {}, "agents" => {}, "tasks" => {}, "memories" => {},
-        "mcpServers" => {}, "agentsMd" => nil, "hooks" => {}
+        "mcpServers" => {}, "agentsMd" => nil, "hooks" => {}, "integrations" => {}
       }
       scan_skills(dir, components)
       scan_agents(dir, components)
@@ -74,6 +75,7 @@ module Tallmadge
       scan_memories(dir, components)
       scan_mcp(dir, components)
       scan_hooks(dir, components)
+      scan_integrations(dir, components)
       scan_agents_md(dir, components)
       components
     end
@@ -135,15 +137,77 @@ module Tallmadge
       mcp_servers_in(dir).each_key { |name| components["mcpServers"][name] = inactive }
     end
 
+    # A plugin that declares integrations ships harness-specific hooks, so
+    # its hooks.json is only delivered through an integration.
     def scan_hooks(dir, components)
+      return unless declared_integrations(dir).empty?
+
       hooks_in(dir).each_key { |hook_id| components["hooks"][hook_id] = inactive }
+    end
+
+    def scan_integrations(dir, components)
+      valid = integrations_in(dir).keys
+      valid.each { |harness_id| components["integrations"][harness_id] = inactive }
+      (declared_integrations(dir).keys - valid).each do |harness_id|
+        Reporter.warn "ignoring #{harness_id} integration in #{dir}: unknown harness, " \
+                      "or a path is missing or outside the plugin"
+      end
+    end
+
+    # Raw {harness_id => path or paths} from the tallmadge manifest; {} when
+    # absent or invalid.
+    def declared_integrations(dir)
+      manifest = File.join(dir, INTEGRATIONS_MANIFEST)
+      return {} unless File.file?(manifest)
+
+      data = JSON.parse(File.read(manifest)) rescue {}
+      declared = data.is_a?(Hash) ? data["integrations"] : nil
+      declared.is_a?(Hash) ? declared : {}
+    end
+
+    # {harness_id => [absolute paths]} for every valid declared integration.
+    # Silent about invalid ones: this runs on every link sync.
+    def integrations_in(dir)
+      root = File.expand_path(dir)
+      declared_integrations(dir).each_with_object({}) do |(harness_id, rels), found|
+        spec = Harness::ADAPTERS.dig(harness_id, "integration")
+        next unless spec
+
+        # absolute_path, unlike expand_path, never expands a leading "~".
+        paths = Array(rels).map { |rel| File.absolute_path(rel.to_s, root) }
+        next if paths.empty?
+
+        found[harness_id] = paths if paths.all? { |path| integration_path?(path, root, spec) }
+      end
+    end
+
+    def integration_path?(path, root, spec)
+      return false unless path == root || path.start_with?(root + File::SEPARATOR)
+
+      File.file?(spec["kind"] == "plugin" ? File.join(path, spec["manifest"]) : path)
+    end
+
+    # integrations for an installed plugin.
+    def integrations(id)
+      integrations_in(Paths.plugin_dir(id))
+    end
+
+    # Hooks (shaped like hooks_in) from a plugin's integration files for one
+    # harness.
+    def integration_hooks(id, harness_id)
+      paths = integrations(id)[harness_id] || []
+      hooks_from_maps(paths.map { |path| hooks_file_map(path, Paths.plugin_dir(id)) })
     end
 
     # {hook_id => {"event", "matcher", "handler"}} from hooks/hooks.json plus
     # whatever the plugin manifest's "hooks" key declares. Ids hash the
     # handler's content, so an updated command is a new, inactive hook.
     def hooks_in(dir)
-      hook_event_maps(dir).each_with_object({}) do |event_map, found|
+      hooks_from_maps(hook_event_maps(dir))
+    end
+
+    def hooks_from_maps(maps)
+      maps.grep(Hash).each_with_object({}) do |event_map, found|
         event_map.each do |event, groups|
           Array(groups).each do |group|
             next unless group.is_a?(Hash)
@@ -193,7 +257,7 @@ module Tallmadge
           maps << (entry.is_a?(String) ? hooks_file_map(File.expand_path(entry, dir), dir) : entry)
         end
       end
-      maps.select { |m| m.is_a?(Hash) }
+      maps
     end
 
     # Event map from a hooks file; {} when absent, invalid, or outside dir.

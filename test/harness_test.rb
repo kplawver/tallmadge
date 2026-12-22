@@ -329,6 +329,121 @@ class HarnessTest < Minitest::Test
     refute File.symlink?(link)
   end
 
+  # ---- per-harness integrations --------------------------------------------
+
+  def hooks_json(command)
+    JSON.generate("hooks" => { "Stop" => [{ "hooks" => [{ "type" => "command", "command" => command }] }] })
+  end
+
+  def install_variant_plugin
+    dir = home("fixture", "vp")
+    write File.join(dir, ".claude-plugin", "plugin.json"), '{"name":"vp"}'
+    write File.join(dir, "skills", "s1", "SKILL.md"), skill_md(name: "s1")
+    write File.join(dir, "agents", "a1", "agent.md"), "---\nname: a1\n---\nWork\n"
+    write File.join(dir, "hooks", "hooks.json"), hooks_json("claude-cmd")
+    write File.join(dir, "codex", "hooks.json"), hooks_json("codex-cmd ${CLAUDE_PLUGIN_ROOT}")
+    write File.join(dir, "copilot", "hooks.json"), '{"version":1,"hooks":{}}'
+    write File.join(dir, "omp", "extensions", "vp.ts"), "export default function () {}"
+    write File.join(dir, "opencode", "vp.ts"), "export default function () {}"
+    write File.join(dir, ".tallmadge-plugin", "plugin.json"), JSON.generate("integrations" => {
+      "claude" => ".", "codex" => "./codex/hooks.json", "copilot" => "./copilot/hooks.json",
+      "omp" => ["./omp/extensions/vp.ts"], "opencode" => ["./opencode/vp.ts"]
+    })
+    capture_io { Tallmadge::Installer.new(state).install_path(dir, as: "vp") }
+  end
+
+  def install_generic_hooks_plugin
+    dir = home("fixture", "hk")
+    write File.join(dir, "hooks", "hooks.json"), hooks_json("generic-cmd")
+    capture_io { Tallmadge::Installer.new(state).install_path(dir, as: "hk") }
+  end
+
+  def activate(id, only: nil)
+    capture_io { Tallmadge::Activator.new(state).activate(id, only: only) }
+  end
+
+  def deactivate(id, only: nil)
+    capture_io { Tallmadge::Activator.new(state).deactivate(id, only: only) }
+  end
+
+  def link(harness_id)
+    capture_io { Tallmadge::Harness.link(state, harness_id) }
+  end
+
+  def test_file_integrations_link_into_each_harness_slot
+    %w[.omp .copilot .config/opencode].each { |dir| FileUtils.mkdir_p(home(dir)) }
+    install_variant_plugin
+    activate("vp")
+    %w[omp copilot opencode].each { |id| link(id) }
+
+    extension = home(".omp", "agent", "extensions", "vp.ts")
+    assert_equal store("vp", "omp", "extensions", "vp.ts"), File.readlink(extension)
+    assert_equal store("vp", "copilot", "hooks.json"),
+                 File.readlink(home(".copilot", "hooks", "vp-hooks.json"))
+    assert_equal store("vp", "opencode", "vp.ts"),
+                 File.readlink(home(".config", "opencode", "plugins", "vp.ts"))
+
+    deactivate("vp", only: [["integrations", "omp"]])
+    refute File.symlink?(extension)
+    assert File.symlink?(agents("skills", "s1"))
+    assert File.symlink?(home(".copilot", "hooks", "vp-hooks.json"))
+  end
+
+  def test_claude_loads_an_integrated_plugin_whole_instead_of_by_component
+    FileUtils.mkdir_p(home(".claude"))
+    install_variant_plugin
+    activate("vp")
+    link("claude")
+
+    assert_equal store("vp"), File.readlink(home(".claude", "skills", "vp"))
+    refute File.exist?(home(".claude", "skills", "s1"))
+    refute File.exist?(home(".claude", "agents", "a1.md"))
+
+    deactivate("vp", only: [["integrations", "claude"]])
+    refute File.symlink?(home(".claude", "skills", "vp"))
+    assert File.exist?(home(".claude", "skills", "s1"))
+    assert File.exist?(home(".claude", "agents", "a1.md"))
+  end
+
+  def test_codex_receives_its_own_hooks_not_the_claude_ones
+    FileUtils.mkdir_p(home(".codex"))
+    install_variant_plugin
+    activate("vp")
+    link("codex")
+
+    hooks = home(".codex", "hooks.json")
+    assert_equal home(".tallmadge", "composed", "codex-hooks.json"), File.readlink(hooks)
+    assert_includes File.read(hooks), "codex-cmd #{store('vp')}"
+    refute_includes File.read(hooks), "claude-cmd"
+    refute File.exist?(agents("hooks.json"))
+  end
+
+  # The link's source moves between the shared and the Codex-only file.
+  def test_codex_hooks_link_follows_integrations_coming_and_going
+    FileUtils.mkdir_p(home(".codex"))
+    install_variant_plugin
+    install_generic_hooks_plugin
+    hooks = home(".codex", "hooks.json")
+    activate("hk")
+    link("codex")
+    assert_equal agents("hooks.json"), File.readlink(hooks)
+
+    activate("vp")
+    assert_includes File.read(hooks), "generic-cmd"
+    assert_includes File.read(hooks), "codex-cmd"
+
+    deactivate("vp")
+    assert_equal agents("hooks.json"), File.readlink(hooks)
+    refute_includes File.read(hooks), "codex-cmd"
+  end
+
+  def test_integrations_leave_an_unlinked_harness_alone
+    FileUtils.mkdir_p(home(".omp"))
+    install_variant_plugin
+    activate("vp")
+    assert_empty Dir.children(home(".omp"))
+  end
+
   def test_codex_does_not_bridge_unmanaged_hooks_json
     FileUtils.mkdir_p(home(".codex"))
     write agents("hooks.json"), '{"hooks":{}}'

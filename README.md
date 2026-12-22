@@ -79,7 +79,7 @@ clpr restore --from ~/.tallmadge/backups/YYYYMMDDTHHMMSSZ-agents-backup
   clpr install user/agent-plugin --as my-alias
   ```
 - **`clpr activate <id> ...`**: Symlink plugins' components into `~/.agents/` and compose `AGENTS.md` / `mcp.json` / `hooks.json`. Accepts multiple ids.
-  - Filter by component: `--skill <name>`, `--agent <name>`, `--task <name>`, `--memory <name>`, `--mcp <name>`, `--hook <id>` (applies to every id given). Hook ids look like `PreToolUse:1a2b3c4d` (event plus a hash of the handler) and are listed by `clpr list`; a plugin update that changes a hook's command produces a new, inactive hook.
+  - Filter by component: `--skill <name>`, `--agent <name>`, `--task <name>`, `--memory <name>`, `--mcp <name>`, `--hook <id>`, `--integration <harness>` (applies to every id given). Hook ids look like `PreToolUse:1a2b3c4d` (event plus a hash of the handler) and are listed by `clpr list`; a plugin update that changes a hook's command produces a new, inactive hook.
   - Force override conflicts: `--force`.
   ```bash
   clpr activate my-plugin
@@ -197,6 +197,8 @@ Backups hold your profiles, the skills you created, and plugins installed from a
 
 Bridges are plain symlinks and are maintained automatically: every `activate`, `deactivate`, and profile switch re-syncs them, so a harness only ever sees the components active in the current profile.
 
+Plugins can also ship a different hook file or extension per harness; `clpr link` delivers each one to its harness. See [For Plugin Authors](#for-plugin-authors).
+
 ---
 
 ### Repo Bridging (`clpr repo check` & `clpr repo link`)
@@ -243,6 +245,56 @@ Notes:
 - **Relocated homes are honored**: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `CLINE_DIR`, `COPILOT_HOME`, `CURSOR_CONFIG_DIR`, and `XDG_CONFIG_HOME` (Amp, Devin, Kilo, opencode).
 - **Cloud-only agents have nothing to bridge.** Devin's web app, Jules, and the GitHub Copilot coding agent read `AGENTS.md` from the repository, not from your home directory; commit one to your project instead. The `devin` adapter targets the local Devin CLI.
 - Paths above were verified against each harness's documentation or source in September and October 2026.
+
+---
+
+## For Plugin Authors
+
+If your plugin only ships skills, agents, tasks, memories, an `agents.md`, an `mcp.json`, or one Claude-format `hooks/hooks.json`, you don't need anything clpr-specific.
+
+If it ships a different hook file or extension per harness, add `.tallmadge-plugin/plugin.json` to the plugin root (next to `.claude-plugin/`) so clpr can deliver each one to the right harness:
+
+```json
+{
+  "integrations": {
+    "claude": ".",
+    "codex": "./codex/hooks.json",
+    "copilot": "./copilot/hooks.json",
+    "omp": ["./omp/extensions/my-plugin.ts"],
+    "opencode": ["./opencode/my-plugin.ts"]
+  }
+}
+```
+
+Each key is a harness id and each value is one path or an array of paths, relative to the plugin root. List only the harnesses you support; the five below are the ones that accept integrations.
+
+| Harness | Point it at | Where clpr puts it |
+| --- | --- | --- |
+| `claude` | the directory holding `.claude-plugin/plugin.json`, usually `"."` | `~/.claude/skills/<plugin>`; Claude Code loads it as a whole plugin, including its hooks and `.mcp.json` |
+| `codex` | a hooks file shaped `{"hooks": {"Stop": [{"hooks": [...]}]}}` | merged with other plugins' hooks into `~/.codex/hooks.json` |
+| `copilot` | a hooks file in Copilot's own format, `{"version": 1, "hooks": {...}}` | `~/.copilot/hooks/<plugin>-<file>` |
+| `omp` | extension files | `~/.omp/agent/extensions/<file>` |
+| `opencode` | plugin files | `~/.config/opencode/plugins/<file>` |
+
+### Rules
+
+- **Keep the files inside the plugin.** Every path must exist inside the plugin root. If you publish through a marketplace, the plugin root is the entry's `source` directory, and clpr copies nothing outside it. A symlink pointing out of that directory breaks once installed. To keep a file available elsewhere in your repo, put the real file in the plugin and the symlink outside.
+- **One bad path drops that harness's whole entry.** clpr warns at install time and ignores the entry; the other entries still work.
+- **Declaring any integration turns off the shared `hooks/hooks.json`.** clpr then treats that file as Claude's, so include `"claude": "."` if you want Claude Code to run it.
+- **`${CLAUDE_PLUGIN_ROOT}` is only filled in by clpr for `codex`.** Files for the other harnesses are linked unchanged.
+- **Name files after your plugin.** In the `copilot`, `omp`, and `opencode` directories, a file that doesn't start with the plugin's name gets `<plugin>-` in front. Don't give two files for the same harness the same name: only one would be linked.
+
+### Trying it out
+
+```bash
+clpr install ./path/to/my-plugin        # prints the integrations it found
+clpr link                               # each harness has to be linked once
+clpr activate my-plugin                 # turns on every integration
+clpr list                               # shows one "integrations:" row per harness
+clpr deactivate my-plugin --integration omp
+```
+
+Nothing is written to a harness the user hasn't linked. After you change the plugin, rerun `clpr install ./path/to/my-plugin --force`. People who installed it before you added the manifest need to update or reinstall it.
 
 ---
 
