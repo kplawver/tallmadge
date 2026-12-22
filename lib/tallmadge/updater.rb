@@ -164,20 +164,8 @@ module Tallmadge
         entry = state.plugins[id]
         src = entry["source"]
         Reporter.info "updating #{id}…"
-        installer = Installer.new(state)
-        case src["type"]
-        when "git"
-          ref = src["ref"].to_s.empty? || src["ref"] == "HEAD" ? nil : src["ref"]
-          installer.install_git(src["url"], as: id, force: true, ref: ref,
-                                                url_override: src["url"])
-        when "marketplace"
-          installer.install_from_marketplace("#{src['plugin']}@#{src['marketplace']}",
-                                             as: id, force: true)
-        when "hub"
-          Hub.install(state, src["bundleId"], as: id, force: true)
-        else
+        Installer.new(state).reinstall(id, src, force: true) or
           Reporter.warn "#{id}: cannot auto-update #{src['type']} source"
-        end
       rescue Error => e
         Reporter.err "#{id}: update failed (#{e.message})"
       end

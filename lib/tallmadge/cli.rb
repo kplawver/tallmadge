@@ -27,6 +27,9 @@ module Tallmadge
     desc "repo SUBCOMMAND", "Audit and bridge agent files in a git repository"
     subcommand "repo", RepoCLI
 
+    desc "backup SUBCOMMAND", "Mirror your clpr data to a dotfiles repo or synced folder, and restore from it"
+    subcommand "backup", BackupCLI
+
     def self.exit_on_failure?
       true
     end
@@ -37,6 +40,9 @@ module Tallmadge
       args = Array(given_args)
       Rainbow.enabled = false if ENV["NO_COLOR"] || args.include?("--no-color")
       super
+      # After every successful command, including read-only ones: `clpr edit`
+      # returns before the user saves, so hand edits are caught by the next run.
+      Backup.auto unless args.first == "backup"
     rescue Tallmadge::Error => e
       Reporter.err(e.message)
       exit(1)

@@ -26,6 +26,21 @@ module Tallmadge
       end
     end
 
+    # Installs id again through its recorded source. false when the source
+    # has nothing to fetch (path, user, unknown).
+    def reinstall(id, source, force: false)
+      case source["type"]
+      when "git"
+        ref = source["ref"].to_s.empty? || source["ref"] == "HEAD" ? nil : source["ref"]
+        install_git(source["url"], as: id, force: force, ref: ref, url_override: source["url"])
+      when "marketplace"
+        install_from_marketplace("#{source['plugin']}@#{source['marketplace']}", as: id, force: force)
+      when "hub" then Hub.install(@state, source["bundleId"], as: id, force: force)
+      else return false
+      end
+      true
+    end
+
     def classify(spec)
       return :path if spec.start_with?("/", "./", "~/")
       return :git if spec.end_with?(".git") || spec.start_with?("git@", "ssh://")
@@ -151,7 +166,8 @@ module Tallmadge
         raise Error, "plugin '#{id}' is already installed (use --force to replace)"
       end
 
-      prior = active_component_pairs(existing)
+      # Activation is recorded per profile; the global entry is always inactive.
+      prior = active_component_pairs(@state.profile_plugins[id] || {})
       Activator.new(@state).deactivate(id)
       FileUtils.rm_rf(Paths.plugin_dir(id))
       @state.plugins.delete(id)
