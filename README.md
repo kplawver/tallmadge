@@ -141,6 +141,21 @@ Profiles manage switchable subsets of installed plugins, marketplaces, and user 
 
 ---
 
+### Backup & Restore (`clpr backup`)
+
+Mirror your clpr data to a dotfiles repo or a cloud-synced folder. `~/.tallmadge` stays where it is.
+
+- **`clpr backup init <dir>`**: Back up to `<dir>` after every successful clpr command. Inside a git repository, each change is committed and `git push` runs on the current branch, which also pushes any other unpushed commits on it.
+  ```bash
+  clpr backup init --chezmoi   # .tallmadge-backup in your chezmoi source directory
+  clpr backup init ~/path/to/synced-folder/clpr
+  ```
+- **`clpr backup`**: Back up now.
+- **`clpr backup status`** / **`clpr backup disable`**: Show where backups go, or stop backing up.
+- **`clpr backup restore [--from <dir>]`**: Rebuild a machine from a backup. Git, marketplace, and hub plugins are reinstalled at their source's current version. (`clpr restore` is different: it removes clpr's management of `~/.agents`.)
+
+Backups hold your profiles, the skills you created, and plugins installed from a local path. Literal `env` and `headers` values in `mcp.json` files are redacted and must be refilled on a new machine; `${VAR}` references are kept. Secrets anywhere else, such as in `args` or URLs, are **not** redacted.
+
 ### Marketplace Management (`clpr marketplace`)
 
 - **`clpr marketplace add <source>`**: Add a catalog from GitHub (`owner/repo`), git repository, local path, or URL.
