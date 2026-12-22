@@ -222,7 +222,7 @@ At repo scope, `clpr repo link` applies the same idea to a project's own `.agent
 
 | Harness | id | Reads from `~/.agents` natively | Bridged by `clpr link` | Not bridgeable |
 | --- | --- | --- | --- | --- |
-| Oh My Pi | `omp` | `agents.md`, `skills/` | subagents → `~/.omp/agent/agents/<name>.md` | tasks, memories, mcp.json (not read by omp) |
+| Oh My Pi | `omp` | `agents.md`, `skills/` | subagents → `~/.omp/agent/agents/<name>.md`, MCP servers → `~/.omp/agent/.mcp.json` (servers in omp's own `mcp.json` win) | tasks, memories (not read by omp) |
 | Pi | `pi` | `skills/` | `~/.pi/agent/AGENTS.md` | no subagent slot; mcp.json not read |
 | Cline | `cline` | `AGENTS.md`, `skills/` | `~/.cline/data/settings/cline_mcp_settings.json` | subagents (YAML `~/.cline/agents/<name>.yml`) |
 | Kilo Code | `kilo` | `skills/` | `~/.config/kilo/AGENTS.md`, `~/.config/kilo/agent/<name>.md` | MCP (`mcp` key inside `kilo.jsonc`) |

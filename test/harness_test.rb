@@ -41,6 +41,21 @@ class HarnessTest < Minitest::Test
     assert links.none? { |l| l.downcase.end_with?("agents.md") }
   end
 
+  def test_omp_bridges_mcp_beside_its_own_config
+    setup_harness_homes
+    own_config = '{"mcpServers":{"mine":{"command":"echo"}}}'
+    write home(".omp", "agent", "mcp.json"), own_config
+    install_full_plugin
+    capture_io { Tallmadge::Harness.link(state, "omp") }
+
+    link = home(".omp", "agent", ".mcp.json")
+    assert_equal agents("mcp.json"), File.readlink(link)
+    assert_equal own_config, File.read(home(".omp", "agent", "mcp.json"))
+
+    capture_io { Tallmadge::Activator.new(state).deactivate("fp") }
+    refute File.symlink?(link)
+  end
+
   def test_pi_creates_agents_md_link
     setup_harness_homes
     install_agent_plugin
