@@ -38,10 +38,13 @@ module Tallmadge
         "native" => %w[agentsMd skills],
         "bridge" => {
           "uppercaseAgentsMd" => true,
-          "agents" => { "dir" => ".omp/agent/agents", "layout" => "flat" }
+          "agents" => { "dir" => ".omp/agent/agents", "layout" => "flat" },
+          # Read alongside mcp.json, which omp itself writes to and which
+          # wins when both define a server.
+          "mcp" => ".omp/agent/.mcp.json"
         },
         "integration" => { "kind" => "files", "dir" => ".omp/agent/extensions" },
-        "notes" => ["tasks, memories, and mcp.json are not read by omp"]
+        "notes" => ["tasks and memories are not read by omp"]
       },
       "pi" => {
         "label" => "Pi",
